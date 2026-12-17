@@ -6,6 +6,7 @@
 
 using System;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -121,7 +122,7 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
 
             string backupDirectory = Path.Combine(
                 parentDirectory,
-                BackupDirectoryPrefix + Guid.NewGuid().ToString("N"));
+                BackupDirectoryPrefix + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N"));
 
             try
             {
@@ -244,7 +245,7 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
         string[] backupDirectories = Directory
             .EnumerateDirectories(parentDirectory, BackupDirectoryPrefix + "*")
             .Where(HasValidEngine)
-            .OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .OrderByDescending(GetBackupTimestamp)
             .ToArray();
 
         foreach (string backupDirectory in backupDirectories)
@@ -301,6 +302,21 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
                     $"Could not remove an older OneOCR backup: {exception}");
             }
         }
+    }
+
+    private static long GetBackupTimestamp(string directory)
+    {
+        string directoryName = Path.GetFileName(directory);
+        string timestamp = directoryName.Substring(BackupDirectoryPrefix.Length)
+            .Split('-')[0];
+
+        return long.TryParse(
+            timestamp,
+            NumberStyles.None,
+            CultureInfo.InvariantCulture,
+            out long ticks)
+            ? ticks
+            : Directory.GetLastWriteTimeUtc(directory).Ticks;
     }
 
     private static string? FindSourceDirectory(out string? packageVersion)
