@@ -173,23 +173,54 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
                 try
                 {
                     Directory.Move(stagingDirectory, _engineDirectory);
+
+                    if (!HasValidEngine(_engineDirectory))
+                    {
+                        throw new InvalidOperationException(
+                            "The installed OneOCR engine failed its file integrity check.");
+                    }
                 }
-                catch
+                catch (Exception installationException)
                 {
+                    if (Directory.Exists(_engineDirectory))
+                    {
+                        string failedDirectory = Path.Combine(
+                            parentDirectory,
+                            InvalidDirectoryPrefix + Guid.NewGuid().ToString("N"));
+
+                        try
+                        {
+                            Directory.Move(_engineDirectory, failedDirectory);
+                        }
+                        catch (Exception preservationException)
+                        {
+                            Logger.LogWarning(
+                                $"Could not preserve the failed OneOCR installation: {preservationException}");
+                        }
+                    }
+
                     if (hadPreviousEngine
                         && !Directory.Exists(_engineDirectory)
                         && Directory.Exists(backupDirectory))
                     {
-                        Directory.Move(backupDirectory, _engineDirectory);
+                        try
+                        {
+                            Directory.Move(backupDirectory, _engineDirectory);
+                        }
+                        catch (Exception rollbackException)
+                        {
+                            Logger.LogError(
+                                "Could not restore the previous OneOCR engine after installation failed.",
+                                rollbackException);
+
+                            throw new AggregateException(
+                                "OneOCR installation failed and rollback was unsuccessful.",
+                                installationException,
+                                rollbackException);
+                        }
                     }
 
                     throw;
-                }
-
-                if (!HasValidEngine(_engineDirectory))
-                {
-                    throw new InvalidOperationException(
-                        "The installed OneOCR engine failed its file integrity check.");
                 }
 
                 KeepLatestValidBackup(parentDirectory);
@@ -287,7 +318,7 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
         string[] validBackups = Directory
             .EnumerateDirectories(parentDirectory, BackupDirectoryPrefix + "*")
             .Where(HasValidEngine)
-            .OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .OrderByDescending(GetBackupTimestamp)
             .ToArray();
 
         foreach (string oldBackup in validBackups.Skip(1))
