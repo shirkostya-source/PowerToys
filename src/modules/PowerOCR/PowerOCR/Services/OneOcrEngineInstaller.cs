@@ -1,0 +1,237 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * The Microsoft Corporation licenses this file to you under the MIT license.
+ * See the LICENSE file in the project root for more information.
+ */
+
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Threading;
+using System.Threading.Tasks;
+using PowerOCR.Core.Ocr;
+using Windows.Management.Deployment;
+
+namespace PowerOCR.Services;
+
+/// <summary>
+/// Copies the OneOCR binaries from the installed Snipping Tool package to the
+/// per-user PowerToys data directory. The binaries are not bundled with PowerToys.
+/// </summary>
+public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
+{
+    private const string PackageName = "Microsoft.ScreenSketch";
+
+    private static readonly string[] RequiredFiles =
+    {
+        "oneocr.dll",
+        "oneocr.onemodel",
+        "onnxruntime.dll",
+    };
+
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private readonly string _engineDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Microsoft",
+        "PowerToys",
+        "PowerOCR",
+        "OneOCR");
+
+    public async Task<bool> EnsureAvailableAsync(CancellationToken cancellationToken)
+    {
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
+        {
+            Trace.TraceInformation("OneOCR installation skipped: the current process is not x64.");
+            return false;
+        }
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string? sourceDirectory = FindSourceDirectory(out string? packageVersion);
+
+            if (sourceDirectory is null || packageVersion is null)
+            {
+                Trace.TraceWarning(
+                    "Snipping Tool package or its OneOCR binaries were not found.");
+
+                return HasValidEngine(_engineDirectory);
+            }
+
+            string versionFile = Path.Combine(_engineDirectory, ".package-version");
+            bool versionMatches =
+                File.Exists(versionFile)
+                && string.Equals(
+                    File.ReadAllText(versionFile).Trim(),
+                    packageVersion,
+                    StringComparison.Ordinal);
+
+            if (versionMatches && HasValidEngine(_engineDirectory))
+            {
+                return true;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string parentDirectory = Path.GetDirectoryName(_engineDirectory)!;
+            Directory.CreateDirectory(parentDirectory);
+
+            string stagingDirectory = Path.Combine(
+                parentDirectory,
+                "OneOCR-staging-" + Guid.NewGuid().ToString("N"));
+
+            string backupDirectory = Path.Combine(
+                parentDirectory,
+                "OneOCR-backup-" + Guid.NewGuid().ToString("N"));
+
+            try
+            {
+                Directory.CreateDirectory(stagingDirectory);
+
+                foreach (string fileName in RequiredFiles)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    string sourceFile = Path.Combine(sourceDirectory, fileName);
+                    string destinationFile = Path.Combine(stagingDirectory, fileName);
+                    File.Copy(sourceFile, destinationFile, overwrite: false);
+                }
+
+                File.WriteAllText(
+                    Path.Combine(stagingDirectory, ".package-version"),
+                    packageVersion);
+
+                if (!HasValidEngine(stagingDirectory))
+                {
+                    throw new InvalidOperationException(
+                        "The staged OneOCR engine is incomplete.");
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                bool hadPreviousEngine = Directory.Exists(_engineDirectory);
+
+                if (hadPreviousEngine)
+                {
+                    Directory.Move(_engineDirectory, backupDirectory);
+                }
+
+                try
+                {
+                    Directory.Move(stagingDirectory, _engineDirectory);
+                }
+                catch
+                {
+                    if (hadPreviousEngine
+                        && !Directory.Exists(_engineDirectory)
+                        && Directory.Exists(backupDirectory))
+                    {
+                        Directory.Move(backupDirectory, _engineDirectory);
+                    }
+
+                    throw;
+                }
+
+                if (Directory.Exists(backupDirectory))
+                {
+                    try
+                    {
+                        Directory.Delete(backupDirectory, recursive: true);
+                    }
+                    catch (Exception exception)
+                    {
+                        Trace.TraceWarning(
+                            $"Could not remove old OneOCR backup: {exception.Message}");
+                    }
+                }
+
+                Trace.TraceInformation(
+                    $"OneOCR engine prepared from Snipping Tool version {packageVersion}.");
+
+                return true;
+            }
+            finally
+            {
+                if (Directory.Exists(stagingDirectory))
+                {
+                    Directory.Delete(stagingDirectory, recursive: true);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceError($"OneOCR engine preparation failed: {exception}");
+
+            return HasValidEngine(_engineDirectory);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static string? FindSourceDirectory(out string? packageVersion)
+    {
+        packageVersion = null;
+
+        try
+        {
+            PackageManager packageManager = new();
+            WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            string? userSid = identity.User?.Value;
+
+            if (string.IsNullOrWhiteSpace(userSid))
+            {
+                return null;
+            }
+
+            var package = packageManager
+                .FindPackagesForUser(userSid)
+                .FirstOrDefault(item =>
+                    string.Equals(
+                        item.Id.Name,
+                        PackageName,
+                        StringComparison.OrdinalIgnoreCase));
+
+            if (package is null)
+            {
+                return null;
+            }
+
+            packageVersion = package.Id.Version.ToString();
+
+            string directory = Path.Combine(
+                package.InstalledLocation.Path,
+                "SnippingTool");
+
+            return HasValidEngine(directory) ? directory : null;
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceWarning(
+                $"Could not locate Snipping Tool package: {exception.Message}");
+
+            return null;
+        }
+    }
+
+    private static bool HasValidEngine(string directory)
+    {
+        return RequiredFiles.All(file =>
+        {
+            string path = Path.Combine(directory, file);
+            return File.Exists(path) && new FileInfo(path).Length > 0;
+        });
+    }
+}
