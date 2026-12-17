@@ -24,6 +24,9 @@ namespace PowerOCR.Services;
 public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisposable
 {
     private const string PackageName = "Microsoft.ScreenSketch";
+    private const string BackupDirectoryPrefix = "OneOCR-backup-";
+    private const string StagingDirectoryPrefix = "OneOCR-staging-";
+    private const string InvalidDirectoryPrefix = "OneOCR-invalid-";
 
     private static readonly string[] RequiredFiles =
     {
@@ -77,6 +80,11 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            string parentDirectory = Path.GetDirectoryName(_engineDirectory)!;
+            Directory.CreateDirectory(parentDirectory);
+
+            RecoverPreviousEngine(parentDirectory);
+
             string? sourceDirectory = FindSourceDirectory(out string? packageVersion);
 
             if (sourceDirectory is null || packageVersion is null)
@@ -107,16 +115,13 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            string parentDirectory = Path.GetDirectoryName(_engineDirectory)!;
-            Directory.CreateDirectory(parentDirectory);
-
             string stagingDirectory = Path.Combine(
                 parentDirectory,
-                "OneOCR-staging-" + Guid.NewGuid().ToString("N"));
+                StagingDirectoryPrefix + Guid.NewGuid().ToString("N"));
 
             string backupDirectory = Path.Combine(
                 parentDirectory,
-                "OneOCR-backup-" + Guid.NewGuid().ToString("N"));
+                BackupDirectoryPrefix + Guid.NewGuid().ToString("N"));
 
             try
             {
@@ -143,11 +148,25 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                bool hadPreviousEngine = Directory.Exists(_engineDirectory);
+                bool hadPreviousEngine = HasValidEngine(_engineDirectory);
 
-                if (hadPreviousEngine)
+                if (Directory.Exists(_engineDirectory))
                 {
-                    Directory.Move(_engineDirectory, backupDirectory);
+                    if (hadPreviousEngine)
+                    {
+                        Directory.Move(_engineDirectory, backupDirectory);
+                    }
+                    else
+                    {
+                        string invalidDirectory = Path.Combine(
+                            parentDirectory,
+                            InvalidDirectoryPrefix + Guid.NewGuid().ToString("N"));
+
+                        Directory.Move(_engineDirectory, invalidDirectory);
+
+                        Logger.LogWarning(
+                            $"The existing OneOCR directory was invalid and was preserved at: {invalidDirectory}");
+                    }
                 }
 
                 try
@@ -166,18 +185,13 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
                     throw;
                 }
 
-                if (Directory.Exists(backupDirectory))
+                if (!HasValidEngine(_engineDirectory))
                 {
-                    try
-                    {
-                        Directory.Delete(backupDirectory, recursive: true);
-                    }
-                    catch (Exception exception)
-                    {
-                        Logger.LogWarning(
-                            $"Could not remove old OneOCR backup: {exception}");
-                    }
+                    throw new InvalidOperationException(
+                        "The installed OneOCR engine failed its file integrity check.");
                 }
+
+                KeepLatestValidBackup(parentDirectory);
 
                 Logger.LogInfo(
                     $"OneOCR engine prepared from Snipping Tool version {packageVersion}.");
@@ -205,6 +219,87 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
             _available = HasValidEngine(_engineDirectory);
             _attempted = true;
             return _available;
+        }
+    }
+
+    private void RecoverPreviousEngine(string parentDirectory)
+    {
+        if (HasValidEngine(_engineDirectory))
+        {
+            return;
+        }
+
+        if (Directory.Exists(_engineDirectory))
+        {
+            string invalidDirectory = Path.Combine(
+                parentDirectory,
+                InvalidDirectoryPrefix + Guid.NewGuid().ToString("N"));
+
+            Directory.Move(_engineDirectory, invalidDirectory);
+
+            Logger.LogWarning(
+                $"The current OneOCR directory is invalid and was preserved at: {invalidDirectory}");
+        }
+
+        string[] backupDirectories = Directory
+            .EnumerateDirectories(parentDirectory, BackupDirectoryPrefix + "*")
+            .Where(HasValidEngine)
+            .OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .ToArray();
+
+        foreach (string backupDirectory in backupDirectories)
+        {
+            try
+            {
+                Directory.Move(backupDirectory, _engineDirectory);
+
+                if (HasValidEngine(_engineDirectory))
+                {
+                    Logger.LogWarning(
+                        $"Restored the previous OneOCR engine from backup: {backupDirectory}");
+                    return;
+                }
+
+                Logger.LogError(
+                    $"The restored OneOCR backup is invalid: {backupDirectory}");
+
+                string failedDirectory = Path.Combine(
+                    parentDirectory,
+                    InvalidDirectoryPrefix + Guid.NewGuid().ToString("N"));
+
+                if (Directory.Exists(_engineDirectory))
+                {
+                    Directory.Move(_engineDirectory, failedDirectory);
+                }
+            }
+            catch (Exception exception)
+            {
+                Logger.LogError(
+                    $"Could not restore OneOCR backup: {backupDirectory}",
+                    exception);
+            }
+        }
+    }
+
+    private static void KeepLatestValidBackup(string parentDirectory)
+    {
+        string[] validBackups = Directory
+            .EnumerateDirectories(parentDirectory, BackupDirectoryPrefix + "*")
+            .Where(HasValidEngine)
+            .OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .ToArray();
+
+        foreach (string oldBackup in validBackups.Skip(1))
+        {
+            try
+            {
+                Directory.Delete(oldBackup, recursive: true);
+            }
+            catch (Exception exception)
+            {
+                Logger.LogWarning(
+                    $"Could not remove an older OneOCR backup: {exception}");
+            }
         }
     }
 
