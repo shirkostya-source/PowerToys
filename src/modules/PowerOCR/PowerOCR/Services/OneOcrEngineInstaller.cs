@@ -170,9 +170,12 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
                     }
                 }
 
+                bool stagingInstalled = false;
+
                 try
                 {
                     Directory.Move(stagingDirectory, _engineDirectory);
+                    stagingInstalled = true;
 
                     if (!HasValidEngine(_engineDirectory))
                     {
@@ -182,7 +185,7 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
                 }
                 catch (Exception installationException)
                 {
-                    if (Directory.Exists(_engineDirectory))
+                    if (stagingInstalled && Directory.Exists(_engineDirectory))
                     {
                         string failedDirectory = Path.Combine(
                             parentDirectory,
