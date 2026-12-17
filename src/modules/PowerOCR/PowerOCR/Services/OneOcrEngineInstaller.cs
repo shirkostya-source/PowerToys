@@ -5,13 +5,13 @@
  */
 
 using System;
-using ManagedCommon;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
+using ManagedCommon;
 using PowerOCR.Core.Ocr;
 using Windows.Management.Deployment;
 
