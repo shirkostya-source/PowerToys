@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Copyright (c) Microsoft Corporation
  * The Microsoft Corporation licenses this file to you under the MIT license.
  * See the LICENSE file in the project root for more information.
@@ -12,8 +12,15 @@ namespace PowerOCR.Core.Ocr;
 
 public sealed partial class HybridOcrRecognizer : IOcrRecognizer, IDisposable
 {
+    private readonly IOneOcrEngineProvider _oneOcrEngineProvider;
     private readonly OneOcrRecognizer _oneOcr = new();
     private readonly WindowsOcrRecognizer _windowsOcr = new();
+
+    public HybridOcrRecognizer(IOneOcrEngineProvider oneOcrEngineProvider)
+    {
+        ArgumentNullException.ThrowIfNull(oneOcrEngineProvider);
+        _oneOcrEngineProvider = oneOcrEngineProvider;
+    }
 
     public async Task<PowerOCR.Core.Models.OcrDocument> RecognizeAsync(
         Bitmap bitmap,
@@ -42,6 +49,20 @@ public sealed partial class HybridOcrRecognizer : IOcrRecognizer, IDisposable
 
         try
         {
+            bool oneOcrAvailable =
+                await _oneOcrEngineProvider.EnsureAvailableAsync(cancellationToken);
+
+            if (!oneOcrAvailable)
+            {
+                Trace.TraceWarning(
+                    "OneOCR engine is unavailable. Falling back to Windows OCR.");
+
+                return await _windowsOcr.RecognizeAsync(
+                    bitmap,
+                    language,
+                    cancellationToken);
+            }
+
             Trace.TraceInformation("OCR engine selected: OneOCR");
             return await _oneOcr.RecognizeAsync(
                 bitmap,
