@@ -50,8 +50,7 @@ public sealed partial class HybridOcrRecognizer : IOcrRecognizer, IDisposable
         try
         {
             bool oneOcrAvailable =
-                await _oneOcrEngineProvider.EnsureAvailableAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                await _oneOcrEngineProvider.EnsureAvailableAsync(cancellationToken);
 
             if (!oneOcrAvailable)
             {
