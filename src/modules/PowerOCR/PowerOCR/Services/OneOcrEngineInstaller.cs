@@ -21,7 +21,7 @@ namespace PowerOCR.Services;
 /// Copies the OneOCR binaries from the installed Snipping Tool package to the
 /// per-user PowerToys data directory. The binaries are not bundled with PowerToys.
 /// </summary>
-public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
+public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisposable
 {
     private const string PackageName = "Microsoft.ScreenSketch";
 
@@ -33,8 +33,6 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private bool _attempted;
-    private bool _available;
 
     private readonly string _engineDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -42,6 +40,9 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
         "PowerToys",
         "PowerOCR",
         "OneOCR");
+
+    private bool _attempted;
+    private bool _available;
 
     public async Task<bool> EnsureAvailableAsync(CancellationToken cancellationToken)
     {
@@ -258,5 +259,10 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
             string path = Path.Combine(directory, file);
             return File.Exists(path) && new FileInfo(path).Length > 0;
         });
+    }
+
+    public void Dispose()
+    {
+        _gate.Dispose();
     }
 }
