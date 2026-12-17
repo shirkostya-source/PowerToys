@@ -21,7 +21,7 @@ namespace PowerOCR.Services;
 /// Copies the OneOCR binaries from the installed Snipping Tool package to the
 /// per-user PowerToys data directory. The binaries are not bundled with PowerToys.
 /// </summary>
-public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisposable
+public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisposable
 {
     private const string PackageName = "Microsoft.ScreenSketch";
 
