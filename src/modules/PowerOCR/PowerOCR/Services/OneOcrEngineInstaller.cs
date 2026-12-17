@@ -5,7 +5,7 @@
  */
 
 using System;
-using System.Diagnostics;
+using ManagedCommon;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -48,7 +48,7 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
     {
         if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
         {
-            Trace.TraceInformation("OneOCR installation skipped: the current process is not x64.");
+            Logger.LogWarning("OneOCR installation skipped: the current process is not x64.");
             return false;
         }
 
@@ -81,8 +81,9 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
 
             if (sourceDirectory is null || packageVersion is null)
             {
-                Trace.TraceWarning(
-                    "Snipping Tool package or its OneOCR binaries were not found.");
+                Logger.LogWarning(
+                    "Snipping Tool package or its OneOCR binaries were not found. " +
+                    "The existing OneOCR installation will be preserved if valid.");
 
                 _available = HasValidEngine(_engineDirectory);
                 _attempted = true;
@@ -173,12 +174,12 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
                     }
                     catch (Exception exception)
                     {
-                        Trace.TraceWarning(
-                            $"Could not remove old OneOCR backup: {exception.Message}");
+                        Logger.LogWarning(
+                            $"Could not remove old OneOCR backup: {exception}");
                     }
                 }
 
-                Trace.TraceInformation(
+                Logger.LogInfo(
                     $"OneOCR engine prepared from Snipping Tool version {packageVersion}.");
 
                 _available = true;
@@ -199,7 +200,7 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
         }
         catch (Exception exception)
         {
-            Trace.TraceError($"OneOCR engine preparation failed: {exception}");
+            Logger.LogError("OneOCR engine preparation failed.", exception);
 
             _available = HasValidEngine(_engineDirectory);
             _attempted = true;
@@ -219,8 +220,12 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
 
             if (string.IsNullOrWhiteSpace(userSid))
             {
+                Logger.LogWarning("Could not determine the current user's SID.");
                 return null;
             }
+
+            Logger.LogInfo(
+                $"Searching for {PackageName} package for user SID: {userSid}.");
 
             var package = packageManager
                 .FindPackagesForUser(userSid)
@@ -232,6 +237,8 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
 
             if (package is null)
             {
+                Logger.LogWarning(
+                    $"Package {PackageName} was not found for the current user.");
                 return null;
             }
 
@@ -241,12 +248,22 @@ public sealed partial class OneOcrEngineInstaller : IOneOcrEngineProvider, IDisp
                 package.InstalledLocation.Path,
                 "SnippingTool");
 
-            return HasValidEngine(directory) ? directory : null;
+            Logger.LogInfo(
+                $"Found {PackageName}, version {packageVersion}. " +
+                $"Snipping Tool directory: {directory}");
+
+            if (!HasValidEngine(directory))
+            {
+                Logger.LogWarning(
+                    $"Snipping Tool package was found, but required OneOCR files are missing: {directory}");
+                return null;
+            }
+
+            return directory;
         }
         catch (Exception exception)
         {
-            Trace.TraceWarning(
-                $"Could not locate Snipping Tool package: {exception.Message}");
+            Logger.LogError("Could not locate Snipping Tool package.", exception);
 
             return null;
         }
