@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Microsoft Corporation.
+ * Copyright (c) Microsoft Corporation
  * The Microsoft Corporation licenses this file to you under the MIT license.
  * See the LICENSE file in the project root for more information.
  */
@@ -55,11 +55,25 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
 
         try
         {
-            if (_attempted)
-            {
-                return _available;
-            }
+            return await Task.Run(
+                () => EnsureAvailableCore(cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
+    private bool EnsureAvailableCore(CancellationToken cancellationToken)
+    {
+        if (_attempted)
+        {
+            return _available;
+        }
+
+        try
+        {
             cancellationToken.ThrowIfCancellationRequested();
 
             string? sourceDirectory = FindSourceDirectory(out string? packageVersion);
@@ -189,10 +203,6 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
             _available = HasValidEngine(_engineDirectory);
             _attempted = true;
             return _available;
-        }
-        finally
-        {
-            _gate.Release();
         }
     }
 
