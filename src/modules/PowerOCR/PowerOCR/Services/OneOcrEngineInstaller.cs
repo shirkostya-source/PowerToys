@@ -33,6 +33,8 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private bool _attempted;
+    private bool _available;
 
     private readonly string _engineDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -53,6 +55,11 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
 
         try
         {
+            if (_attempted)
+            {
+                return _available;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
 
             string? sourceDirectory = FindSourceDirectory(out string? packageVersion);
@@ -62,7 +69,9 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
                 Trace.TraceWarning(
                     "Snipping Tool package or its OneOCR binaries were not found.");
 
-                return HasValidEngine(_engineDirectory);
+                _available = HasValidEngine(_engineDirectory);
+                _attempted = true;
+                return _available;
             }
 
             string versionFile = Path.Combine(_engineDirectory, ".package-version");
@@ -75,6 +84,8 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
 
             if (versionMatches && HasValidEngine(_engineDirectory))
             {
+                _available = true;
+                _attempted = true;
                 return true;
             }
 
@@ -155,6 +166,8 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
                 Trace.TraceInformation(
                     $"OneOCR engine prepared from Snipping Tool version {packageVersion}.");
 
+                _available = true;
+                _attempted = true;
                 return true;
             }
             finally
@@ -173,7 +186,9 @@ public sealed class OneOcrEngineInstaller : IOneOcrEngineProvider
         {
             Trace.TraceError($"OneOCR engine preparation failed: {exception}");
 
-            return HasValidEngine(_engineDirectory);
+            _available = HasValidEngine(_engineDirectory);
+            _attempted = true;
+            return _available;
         }
         finally
         {
